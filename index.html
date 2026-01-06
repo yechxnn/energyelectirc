@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>MOF 기반 제로 에너지 배터리 센서 시뮬레이션</title>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        body { font-family: 'Noto Sans KR', sans-serif; background-color: #f4f6f9; margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { background: white; padding: 30px; border-radius: 15px; box-shadow: 0 4px 20px rgba(0,0,0,0.1); max-width: 800px; width: 100%; }
+        h1 { color: #2c3e50; text-align: center; font-size: 24px; margin-bottom: 10px; }
+        .subtitle { text-align: center; color: #7f8c8d; font-size: 14px; margin-bottom: 30px; }
+        
+        /* 컨트롤 패널 스타일 */
+        .control-panel { background: #eef2f7; padding: 20px; border-radius: 10px; margin-bottom: 20px; }
+        .slider-container { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+        input[type=range] { flex-grow: 1; margin: 0 15px; cursor: pointer; }
+        
+        .status-box { text-align: center; padding: 15px; border-radius: 8px; font-weight: bold; color: white; transition: all 0.3s; margin-bottom: 20px; }
+        .status-safe { background-color: #2ecc71; box-shadow: 0 0 10px #2ecc71; }
+        .status-warning { background-color: #e74c3c; box-shadow: 0 0 15px #e74c3c; animation: blink 1s infinite; }
+
+        @keyframes blink { 50% { opacity: 0.7; } }
+
+        canvas { max-height: 400px; }
+        .info { margin-top: 20px; font-size: 13px; color: #555; line-height: 1.6; border-top: 1px solid #eee; padding-top: 15px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🔋 Zero-Energy 배터리 센서 시뮬레이터</h1>
+    <p class="subtitle">파동의 간섭과 브래그 반사(Bragg Reflection) 원리 응용</p>
+
+    <div id="statusDisplay" class="status-box status-safe">
+        상태: 정상 (Safe) - 건조함
+    </div>
+
+    <div class="control-panel">
+        <div class="slider-container">
+            <label for="mofIndex"><strong>수분 침투량 (굴절률 n)</strong></label>
+            <span id="nValueDisplay">1.30</span>
+        </div>
+        <input type="range" id="mofIndex" min="1.30" max="1.70" step="0.01" value="1.30">
+        <p style="font-size: 12px; color: #666; text-align: center; margin-top: 5px;">
+            슬라이더를 오른쪽으로 움직여 수분 침투(굴절률 증가)를 시뮬레이션 하세요.
+        </p>
+    </div>
+
+    <canvas id="sensorChart"></canvas>
+
+    <div class="info">
+        <strong>💡 물리적 원리 (Physics Engine)</strong><br>
+        • <b>브래그 법칙:</b> $m\lambda = 2(n_{MOF}d_{MOF} + n_{Fixed}d_{Fixed})$<br>
+        • <b>Red Shift:</b> 수분이 침투하여 MOF의 굴절률($n$)이 증가하면, 광학적 경로($nd$)가 길어지며 반사 파장($\lambda$)이 긴 파장(붉은색) 쪽으로 이동합니다.
+    </div>
+</div>
+
+<script>
+    // 1. 초기 설정 및 변수 선언
+    const ctx = document.getElementById('sensorChart').getContext('2d');
+    const slider = document.getElementById('mofIndex');
+    const nDisplay = document.getElementById('nValueDisplay');
+    const statusDisplay = document.getElementById('statusDisplay');
+
+    // 설계 상수 (Python 코드와 동일)
+    const targetLambda = 540; // 목표 파장 (Green)
+    const nFixed = 1.5;       // 고정층 굴절률
+    const nDry = 1.3;         // 건조 시 MOF 굴절률
+    
+    // 두께 계산 (제작 시 고정되는 값)
+    const dMof = targetLambda / (4 * nDry);
+    const dFixed = targetLambda / (4 * nFixed);
+
+    // 차트 초기화
+    let chart = new Chart(ctx, {
+        type: 'line',
+        data: {
+            labels: Array.from({length: 351}, (_, i) => i + 400), // 400nm ~ 750nm
+            datasets: [{
+                label: '반사 스펙트럼 (Reflectance)',
+                data: [],
+                borderColor: 'limegreen',
+                backgroundColor: 'rgba(50, 205, 50, 0.2)',
+                borderWidth: 2,
+                fill: true,
+                pointRadius: 0 // 점 제거
+            }]
+        },
+        options: {
+            responsive: true,
+            scales: {
+                x: { title: { display: true, text: '파장 Wavelength (nm)' } },
+                y: { title: { display: true, text: '반사 강도 Intensity (%)' }, min: 0, max: 100 }
+            },
+            plugins: {
+                annotation: {
+                    annotations: {
+                        line1: { type: 'line', xMin: 540, xMax: 540, borderColor: 'gray', borderWidth: 1, borderDash: [5, 5] }
+                    }
+                }
+            }
+        }
+    });
+
+    // 2. 물리 엔진 함수 (Python 로직 이식)
+    function updateSimulation() {
+        const nMof = parseFloat(slider.value);
+        nDisplay.textContent = nMof.toFixed(2);
+
+        // (1) 피크 파장 계산 (광경로 변화)
+        const currentOpticalPath = (nMof * dMof) + (nFixed * dFixed);
+        const shiftedPeak = 2 * currentOpticalPath;
+
+        // (2) 데이터 생성 (가우시안 분포)
+        const wavelengths = Array.from({length: 351}, (_, i) => i + 400);
+        const data = wavelengths.map(wl => {
+            // 대조비(Contrast)에 따른 강도 변화 구현
+            let contrast = Math.abs(nMof - nFixed);
+            let intensity = Math.pow(contrast * 300, 2);
+            if (intensity > 98) intensity = 98;
+            if (intensity < 20) intensity = 20;
+
+            // 가우시안 공식
+            return intensity * Math.exp(-4 * Math.log(2) * Math.pow((wl - shiftedPeak) / 45, 2));
+        });
+
+        // (3) 상태 판단 및 UI 업데이트
+        let stateColor, stateText, labelText;
+        
+        if (shiftedPeak < 590) { // 녹색~노란색 구간 (안전)
+            stateColor = 'limegreen';
+            stateText = 'rgba(50, 205, 50, 0.2)';
+            labelText = "상태: 정상 (Safe) - 건조함";
+            statusDisplay.className = "status-box status-safe";
+        } else { // 주황~적색 구간 (위험)
+            stateColor = 'red';
+            stateText = 'rgba(255, 0, 0, 0.2)';
+            labelText = `⚠️ 경고! 수분 침투 감지 (Peak: ${Math.round(shiftedPeak)}nm)`;
+            statusDisplay.className = "status-box status-warning";
+        }
+
+        // 차트 업데이트
+        chart.data.datasets[0].data = data;
+        chart.data.datasets[0].borderColor = stateColor;
+        chart.data.datasets[0].backgroundColor = stateText;
+        statusDisplay.textContent = labelText;
+        statusDisplay.style.backgroundColor = stateColor === 'limegreen' ? '#2ecc71' : '#e74c3c';
+        
+        chart.update();
+    }
+
+    // 이벤트 리스너 등록
+    slider.addEventListener('input', updateSimulation);
+    
+    // 초기 실행
+    updateSimulation();
+</script>
+
+</body>
+</html>
+'z
